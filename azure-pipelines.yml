@@ -1,0 +1,61 @@
+# Promotes Boomi releases described by InterfaceDefs/<name>.mf.Test and InterfaceDefs/<name>.mf.Prod
+#   pull request  -> Plan only (read-only). For Azure Repos this is set up as a branch policy (Build validation).
+#   merge to main -> Test: plan, approval, apply.  Then Prod: plan, approval, apply.
+#   manual run    -> pick one definition, and plan or apply (apply only from main).
+trigger:
+  branches:
+    include: [main]
+  paths:
+    include:
+      - InterfaceDefs/*.mf.Test
+      - InterfaceDefs/*.mf.Prod
+
+# Only honoured when the repository is on GitHub or Bitbucket. For Azure Repos Git, use the branch policy instead.
+pr:
+  branches:
+    include: [main]
+  paths:
+    include:
+      - InterfaceDefs/*.mf.Test
+      - InterfaceDefs/*.mf.Prod
+
+parameters:
+  - name: definition
+    displayName: One definition only (path from the repo root, e.g. InterfaceDefs/customer-mock.mf.Prod). Empty = the definitions changed by the commit.
+    type: string
+    default: ''
+  - name: mode
+    displayName: apply = deploy after approval (main only); plan = preview only
+    type: string
+    default: apply
+    values: [apply, plan]
+  - name: pool                 # your self-hosted pool. For Microsoft-hosted agents instead, use:  vmImage: ubuntu-latest
+    displayName: Agent pool
+    type: object
+    default:
+      name: boomi-agents
+
+stages:
+  - template: ci/stage.yml
+    parameters:
+      name: Test
+      adoEnvironment: boomi-test
+      sourceGroup: boomi-source
+      planGroup: boomi-target-test-plan
+      applyGroup: boomi-target-test
+      dependsOn: []
+      pool: ${{ parameters.pool }}
+      definition: ${{ parameters.definition }}
+      mode: ${{ parameters.mode }}
+
+  - template: ci/stage.yml
+    parameters:
+      name: Prod
+      adoEnvironment: boomi-prod
+      sourceGroup: boomi-source
+      planGroup: boomi-target-prod-plan
+      applyGroup: boomi-target-prod
+      dependsOn: [Test]
+      pool: ${{ parameters.pool }}
+      definition: ${{ parameters.definition }}
+      mode: ${{ parameters.mode }}
