@@ -1,0 +1,100 @@
+# One environment = a read-only Plan, then an Apply that waits for the approvals set on the Azure DevOps Environment.
+parameters:
+  - name: name                 # stage name and definition suffix: Test or Prod  (InterfaceDefs/*.mf.<name>)
+    type: string
+  - name: adoEnvironment       # Azure DevOps Environment: approvals and checks are configured there
+    type: string
+  - name: sourceGroup          # variable group: SRC_USER, SRC_TOKEN (secret)
+    type: string
+  - name: planGroup            # variable group for the read-only Plan: TGT_USER, TGT_TOKEN (secret); can be a read-only Boomi user
+    type: string
+  - name: applyGroup           # variable group for the Apply: TGT_USER, TGT_TOKEN (secret)
+    type: string
+  - name: dependsOn
+    type: object
+    default: []
+  - name: pool                 # where the jobs run: { vmImage: ubuntu-latest } or { name: <self-hosted pool> }
+    type: object
+  - name: definition           # optional: handle exactly this definition (a manual run)
+    type: string
+    default: ''
+  - name: mode                 # apply (default) or plan (never deploys)
+    type: string
+    default: apply
+
+stages:
+  - stage: ${{ parameters.name }}
+    displayName: ${{ parameters.name }}
+    dependsOn: ${{ parameters.dependsOn }}
+    jobs:
+      - job: Plan
+        displayName: Plan ${{ parameters.name }}
+        pool: ${{ parameters.pool }}
+        variables:
+          - group: ${{ parameters.sourceGroup }}
+          - group: ${{ parameters.planGroup }}
+        steps:
+          - checkout: self
+            fetchDepth: 2                      # changed-definition detection compares HEAD with HEAD^1
+            clean: true
+          - template: setup.yml
+          - bash: bash ci/run-release.sh plan "$BOOMI_STAGE"
+            name: plan                         # the Apply job reads the output variable plan.has
+            displayName: Plan (read-only)
+            env:
+              BOOMI_STAGE: ${{ parameters.name }}
+              DEFINITION: ${{ parameters.definition }}
+              ARTIFACT_DIR: $(Build.ArtifactStagingDirectory)
+              BOOMI_SRC_USER: $(SRC_USER)
+              BOOMI_SRC_TOKEN: $(SRC_TOKEN)    # secret variables must be mapped explicitly
+              BOOMI_TGT_USER: $(TGT_USER)
+              BOOMI_TGT_TOKEN: $(TGT_TOKEN)
+          - task: PublishPipelineArtifact@1
+            displayName: Publish plan reports
+            condition: always()
+            inputs:
+              targetPath: $(Build.ArtifactStagingDirectory)
+              artifact: plan-${{ parameters.name }}-$(System.JobAttempt)
+
+      - deployment: Apply
+        displayName: Apply ${{ parameters.name }}
+        dependsOn: Plan
+        pool: ${{ parameters.pool }}
+        variables:
+          - group: ${{ parameters.sourceGroup }}
+          - group: ${{ parameters.applyGroup }}
+        environment: ${{ parameters.adoEnvironment }}        # approvals, branch control and the exclusive lock live here
+        # Only from main, never for pull requests, only when there is something to do and mode is not plan.
+        # (A custom condition replaces the default, so succeeded() is stated explicitly.)
+        condition: >-
+          and(succeeded(),
+          eq(dependencies.Plan.outputs['plan.has'], 'true'),
+          ne(variables['Build.Reason'], 'PullRequest'),
+          eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+          ne('${{ parameters.mode }}', 'plan'))
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self                 # deployment jobs do not check out the repository by themselves
+                  fetchDepth: 2
+                  clean: true
+                - template: setup.yml
+                - bash: bash ci/run-release.sh apply "$BOOMI_STAGE"
+                  displayName: Apply
+                  env:
+                    BOOMI_STAGE: ${{ parameters.name }}
+                    DEFINITION: ${{ parameters.definition }}
+                    ARTIFACT_DIR: $(Build.ArtifactStagingDirectory)
+                    BOOMI_SRC_USER: $(SRC_USER)
+                    BOOMI_SRC_TOKEN: $(SRC_TOKEN)
+                    BOOMI_TGT_USER: $(TGT_USER)
+                    BOOMI_TGT_TOKEN: $(TGT_TOKEN)
+                    EXT_DB_PASSWORD: $(EXT_DB_PASSWORD)
+                    EXT_CONN_MARIADB_PN64_GENERIC_PASSWORD: $(EXT_CONN_MARIADB_PN64_GENERIC_PASSWORD)
+                - task: PublishPipelineArtifact@1
+                  displayName: Publish apply reports
+                  condition: always()
+                  inputs:
+                    targetPath: $(Build.ArtifactStagingDirectory)
+                    artifact: apply-${{ parameters.name }}-$(System.JobAttempt)
