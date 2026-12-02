@@ -1,0 +1,10 @@
+steps:
+  - bash: |
+      sed -i 's/\r$//' ci/*.sh
+    displayName: Normalise line endings of the pipeline scripts   # a script saved with Windows line endings fails in bash
+  - bash: |
+      set -euo pipefail
+      python3 -m venv "$(Agent.TempDirectory)/venv"
+      "$(Agent.TempDirectory)/venv/bin/python" -m pip install --quiet -r tools/requirements.txt
+      echo "##vso[task.prependpath]$(Agent.TempDirectory)/venv/bin"
+    displayName: Python environment
