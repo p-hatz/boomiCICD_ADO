@@ -1,0 +1,40 @@
+#
+release=wsvc-date-return
+sourceAccount={source}
+targetAccount={target}
+folder=Peter Antony Sub 1/Date Return-1.1
+listenerStatus=PAUSED      (uncomment to deploy listener processes paused; the default is running)
+
+#Connections and certificates are never copied: give the ID of the matching one in the TARGET account
+#mappings
+mappings={srcUUID}:{targetUUID}
+
+apiService={UUIDofAPIServiceComponent}
+#API Management is optional. To attach plans, an authentication source or subscriptions, add the TARGET gateway's IDs:
+#planIds=<plan id>
+#authSourceId=<id>
+#applicationId=<id>
+
+#Components are created if missing, overwritten if present
+#To reuse a shared component, map it instead: add sourceId:targetId to mappings=.
+updateDependencies=true
+
+#Deployable components, spelled out, dependencies first. Each is rewritten when its content changed since the last release,
+#and whatever includes a changed component (a process that uses an operation, say) is repackaged and redeployed.
+#name= is checked: the pipeline stops if an ID turns out to be a different component.
+[components]
+name="{subProcess}"
+id={uuid}
+name="{processRoute}"
+id={uuid}
+name="{wssProcess}"
+id={uuid}
+
+#Environment Extensions declared by the process: one section per extensible field, applied after the deploy
+#Give each a value, or valueFrom=EXT_<NAME> (a pipeline secret), or useDefault=true. Delete the ones you do not need.
+#Note that this pipeline cannot set yet: Operations; Extensions.
+[connection]
+name="{connectionName}"
+component={uuid}
+field=password
+valueFrom={secretFromVariableGroup} # a secret: create it in the variable group
